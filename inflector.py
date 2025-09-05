@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # coding=utf-8
 #
-# Copyright 2024 Institute of Formal and Applied Linguistics, Faculty of
+# Copyright 2025 Institute of Formal and Applied Linguistics, Faculty of
 # Mathematics and Physics, Charles University, Czech Republic.
 #
 # This Source Code Form is subject to the terms of the
@@ -9,10 +9,8 @@
 # If a copy of the CC license was not distributed with this
 # file, You can obtain one at  https://creativecommons.org/licenses/by-nc-sa/4.0/ .
 
-# TODO docstring, citation, installation, usage examples
 
 import os
-import time
 import argparse
 import datetime
 import re
@@ -71,6 +69,9 @@ parser.add_argument("--logdir", default="logs", type=str, help="Logdir name.")
 parser.add_argument("--result_dir", default="results", type=str, help="Results-dir name.")
 parser.add_argument("--eval_also_on_test", default=False, action="store_true",
                     help="Evaluate trained model also on the test set.")
+
+parser.add_argument("--eval_also_on_train", default=False, action="store_true",
+                    help="Evaluate trained model also on the train set.")
 
 
 parser.add_argument("--jobid", default="0", type=str, help="Job ID to identify different runs of the same experiment.")
@@ -755,11 +756,9 @@ def eval_on_dataset(args: argparse.Namespace, corpus: str, morpho: MorphoDataset
     print(f"Train len={len(morpho.train)}")
 
     dev = get_dataloader_from_dataset(dev_dataset, args, src_vocab, tgt_vocab, training=False)
-    train_for_eval = get_dataloader_from_dataset(morpho.train, args, src_vocab, tgt_vocab, training=False)
     test = get_dataloader_from_dataset(test_dataset, args, src_vocab, tgt_vocab, training=False)
 
     dev_predicted_forms = make_model_predict(model, dev, tgt_vocab)
-    train_predicted_forms = make_model_predict(model, train_for_eval, tgt_vocab)
     test_predicted_forms = make_model_predict(model, test, tgt_vocab)
 
     j = args.print_first_preds_on_dev
@@ -783,31 +782,11 @@ def eval_on_dataset(args: argparse.Namespace, corpus: str, morpho: MorphoDataset
 
     write_predictions_to_file(filename, dev_predicted_forms)
 
-    # weighted_dev_acc = InflectionDataset.evaluate_predictions(
-    #     gold_forms=morpho.dev.forms.strings,
-    #     pred_forms=dev_predicted_forms,
-    #     weights=morpho.dev.counts
-    # )
-    #
-    # uniform_dev_acc = InflectionDataset.evaluate_predictions(
-    #     gold_forms=morpho.dev.forms.strings,
-    #     pred_forms=dev_predicted_forms,
-    #     weights=None
-    # )
-    #
-    # uniform_train_acc = InflectionDataset.evaluate_predictions(
-    #     gold_forms=morpho.train.forms.strings,
-    #     pred_forms=train_predicted_forms,
-    #     weights=None
-    # )
-
     # TODO: adjust: split to branches for multilinguality
 
     accuracies = {
         "dev": InflectionDataset.full_evaluation_on_dataset(eval_predictions=dev_predicted_forms,
                                                             gold_dataset=dev_dataset, train_dataset=morpho.train),
-        "train": InflectionDataset.full_evaluation_on_dataset(eval_predictions=train_predicted_forms,
-                                                              gold_dataset=morpho.train, train_dataset=morpho.train)
     }
 
     if args.eval_also_on_test:
@@ -815,6 +794,15 @@ def eval_on_dataset(args: argparse.Namespace, corpus: str, morpho: MorphoDataset
             eval_predictions=test_predicted_forms,
             gold_dataset=test_dataset, train_dataset=morpho.train
         )
+
+    if args.eval_also_on_train:
+        train_for_eval = get_dataloader_from_dataset(morpho.train, args, src_vocab, tgt_vocab, training=False)
+        train_predicted_forms = make_model_predict(model, train_for_eval, tgt_vocab)
+        accuracies["train"] = InflectionDataset.full_evaluation_on_dataset(eval_predictions=train_predicted_forms,
+                                                              gold_dataset=morpho.train, train_dataset=morpho.train)
+
+        print(f"Uniform train accuracy on corpus {corpus} is {accuracies['train']['all']['uniform']:.4f}",
+              file=sys.stderr)
 
     # wda = accuracies["dev"]["all"]["weighted"]
     # uda = accuracies["dev"]["all"]["uniform"]
@@ -825,7 +813,6 @@ def eval_on_dataset(args: argparse.Namespace, corpus: str, morpho: MorphoDataset
 
     print(f"Weighted dev accuracy on corpus {corpus} is {accuracies['dev']['all']['weighted']:.4f}", file=sys.stderr)
     print(f"Uniform dev accuracy on corpus {corpus} is {accuracies['dev']['all']['uniform']:.4f}", file=sys.stderr)
-    print(f"Uniform train accuracy on corpus {corpus} is {accuracies['train']['all']['uniform']:.4f}", file=sys.stderr)
 
     return accuracies
 
@@ -918,94 +905,16 @@ def run_integration_test(args: argparse.Namespace) -> None:
     """
     print(f"Running integration test: {args.integration}", file=sys.stderr)
 
-    # def extract_first_entry(file_path):
-    #     # Initialize dictionary to store the result
-    #     corpus_dict = {}
-    #
-    #     # If the file does not exist (no integration test has yet been run), return dict with 0 accuracies.
-    #     if not os.path.exists(file_path):
-    #         for corpus in corpora_for_experiments:
-    #             corpus_dict[corpus] = {
-    #                 "weighted": 0.0,
-    #                 "uniform": 0.0
-    #             }
-    #         return corpus_dict
-    #
-    #     with open(file_path, 'r') as file:
-    #         lines = file.readlines()
-    #
-    #     # Find the first entry (corpus name and weighted/uniform values)
-    #     for line in lines:
-    #         # Skip lines that do not contain relevant data
-    #         if not line.strip() or line.startswith("Date") or line.startswith("Start Time") or line.startswith(
-    #                 "End Time") or line.startswith("Integration test"):
-    #             continue
-    #
-    #         # Extract only first entry
-    #         if "=============" in line:
-    #             break
-    #
-    #         # Split by tabs and process each corpus and its values
-    #         parts = [part for part in line.split() if part]
-    #
-    #         corpus_name = parts[0]
-    #
-    #         # strip the last character ":" from the second part
-    #         acc_type = parts[1][:-1]
-    #         acc_value = float(parts[2].strip())
-    #
-    #         if corpus_name in corpus_dict:
-    #             corpus_dict[corpus_name][acc_type] = acc_value
-    #         else:
-    #             corpus_dict[corpus_name] = {
-    #                 acc_type: acc_value
-    #             }
-    #
-    #     return corpus_dict
-
-    # def compare_floats(old_acc: float, new_acc: float) -> bool:
-    #     """If the new accuracy is considerably worse than the old accuracy, return False, else return True"""
-    #     epsilon = 0.01  # 1% accuracy
-    #     if new_acc + epsilon < old_acc:
-    #         return False
-    #     return True
-
-    # def prepend_to_file(file_path, new_content):
-    #     """Prepend content to a given file. Used to prepend the integration test results, such that the newest results would
-    #     always be at the beginning of the file."""
-    #
-    #     # Check if the file exists
-    #     if os.path.exists(file_path):
-    #         # Read the current content of the file
-    #         with open(file_path, 'r') as file:
-    #             current_content = file.read()
-    #     else:
-    #         # If the file does not exist, start with an empty string
-    #         current_content = ''
-    #
-    #     # Prepend the new content
-    #     new_content = new_content + current_content
-    #
-    #     # Write the new content back to the file
-    #     with open(file_path, 'w') as file:
-    #         file.write(new_content)
-
     def get_datetime_string() -> str:
         return datetime.datetime.now().strftime("%Y-%m-%d_%H:%M:%S")
 
     def get_date_string() -> str:
         return datetime.datetime.now().strftime("%Y-%m-%d")
 
-    # corpora_for_experiments = ["UD_Breton-KEB", "UD_Spanish-AnCora", "UD_Czech-PDT", "UD_English-EWT", "UD_Basque-BDT"]
-
-    # previous_results = extract_first_entry(args.integration_results_file)
-
     string_result = f"""Integration test: {args.integration}
 Date: {get_date_string()}
 Start Time: {get_datetime_string()}
 """
-
-    # set_args_to_predefined_values(args, "integration_test", corpora=corpora_for_experiments)
 
     accuracies = main(args)
 
@@ -1014,9 +923,7 @@ Start Time: {get_datetime_string()}
     for corpus, accs in accuracies.items():
         weighted_acc, uniform_acc = accs
         string_result += f"{corpus:<20}# weighted # {weighted_acc:.6f}\n"
-        # {'GOOD' if compare_floats(old_acc=previous_results[corpus]['weighted'], new_acc=weighted_acc) else 'WORSE'}\n"
         string_result += f"{corpus:<20}# uniform  # {uniform_acc:.6f}\n"
-        # {'GOOD' if compare_floats(old_acc=previous_results[corpus]['uniform'], new_acc=uniform_acc) else 'WORSE'}\n"
 
     import json
     string_result += "\nPARAMETERS ====================\n"
@@ -1032,25 +939,6 @@ Start Time: {get_datetime_string()}
 
 def set_args_to_predefined_values(args: argparse.Namespace, configuration: str, corpora: list = None) -> None:
     """Modifies the args namespace in place. Sets arguments to predefined values (only those that were not explicitly set from commandline)."""
-
-    # if configuration == "integration_test":
-    # # FOR INTEGRATION TEST
-    # argument_values = {
-    #     'batch_size': 256,
-    #     'rnn_embedding_dim': 200,
-    #     'epochs': 30,  # 2
-    #     'max_sentences': None,
-    #     'rnn_layer_dim': 200,
-    #     'seed': 42,
-    #     'show_results_every_batch': 100,
-    #     'rnn_tie_embeddings': True,
-    #     'rnn_layer_count': 2,
-    #     'rnn_drop': 0.3,
-    #     'rnn_unidirectional': False,
-    #     'threads': 1,
-    #     'corpus': ';'.join(corpora),
-    #     'corpus_name_separator': ';',
-    # }
     if configuration == "bp_rnn":
         """- LSTM
             - 13 epochs
@@ -1107,17 +995,7 @@ def set_args_to_predefined_values(args: argparse.Namespace, configuration: str, 
             # TODO implement attention dropout
         }
         argument_values["rnn_embedding_dim"] = argument_values["rnn_layer_dim"]
-    # elif configuration == "bp_rnn_improved":
-    #     argument_values = {
-    #         "epochs": 13, # 13
-    #         "batch_size": 256, # 256
-    #         "num_layers": 2, # 2
-    #         "rnn_layer_dim": 200, # 200
-    #         "rnn_tie_embeddings": True, # True
-    #         "rnn_unidirectional": False, # False
-    #         "dropout": 0.3, # 0.3
-    #     }
-    #     argument_values["cle_dim"] = argument_values["rnn_layer_dim"]
+
     else:
         raise RuntimeError(f"Invalid configuration option for setting cmdline args: {configuration}")
 
@@ -1196,7 +1074,13 @@ def main(args: argparse.Namespace) -> dict[str, tuple[float, float]]:
         eval_criteria_count = 11 # 5
         accuracy_values_reported_per_criterion = 5
 
-        splits_count = 3 if args.eval_also_on_test else 2
+        splits_count = 1
+        if args.eval_also_on_test:
+            splits_count += 1
+        if args.eval_also_on_train:
+            splits_count += 1
+
+        # splits_count = 3 if args.eval_also_on_test else 2
 
         # full results 1, with one line of actual values, the rest being header
         for lang in full_accuracies:
@@ -1282,6 +1166,24 @@ def main(args: argparse.Namespace) -> dict[str, tuple[float, float]]:
                     f.write(f"{accs[0]:.4f}\t{accs[1]:.4f}\t")
                 f.write("\n")
                 
+            # print full results wacc-uacc, no matter the langauges in use
+            #corpora = args.corpus.split(args.corpus_name_separator)
+
+            # sort, for in all runs it would be in the same order (not needed, parsed directly from
+            #corpora.sort()
+
+            f.write(f"datetime\targs\tFULL\t")
+            for corpus, accs in sorted(simple_accuracies.items()):
+                f.write(f"{corpus}-w\t{corpus}-u\t")
+            f.write("\n")
+
+            f.write(f"{args.datetime_string}\t{args.args_string}\tFULL\t")
+            for corpus, accs in sorted(simple_accuracies.items()):
+                f.write(f"{accs[0]:.4f}\t{accs[1]:.4f}\t")
+            f.write("\n")
+                
+                
+                
                 
             # write w-acc u-acc
             f.write(f"{args.datetime_string}\t{args.args_string}\tFIRST-W-THEN-U\t")
@@ -1307,6 +1209,9 @@ def main(args: argparse.Namespace) -> dict[str, tuple[float, float]]:
                     f.write(f"{accs[jj]:.4f}\t")
                 f.write("\t")
             f.write("\n")
+            
+            
+            
 
     # PRINTOUT ALL RELEVANT RESULTS
     # extract only the most basic accuracy values, for backward compatibility
@@ -1329,6 +1234,40 @@ def main(args: argparse.Namespace) -> dict[str, tuple[float, float]]:
             in full_accuracies
         }
         print_simple_results_to_file(simple_test_accuracies, args.result_filename + ".test")
+        
+        
+        # print dev-test comparison
+        line1=""
+        line2=""
+        line3=""
+        line4=""
+        
+        for acctype in ['weighted', 'uniform']:
+            for corpus in sorted(full_accuracies.keys()):
+                for settype in ['dev', 'test']:
+                    line1 += f"{acctype}\t"
+                    line2 += f"{corpus}\t"
+                    line3 += f"{settype}\t"
+                    line4 += f"{full_accuracies[corpus][settype]['all'][acctype]:.4f}\t"
+                line1 += "\t"
+                line2 += "\t"
+                line3 += "\t"
+                line4 += "\t"
+        with open(args.result_filename + ".dev-test", "w") as f:
+            for line in [line1,line2,line3,line4]:
+                f.write(f"{args.datetime_string}\t{args.args_string}\tDEV-TEST\t")
+                f.write(line)
+                f.write("\n")
+            
+    if args.eval_also_on_train:
+        simple_train_accuracies = {
+            corpus: (
+            full_accuracies[corpus]['train']['all']['weighted'], full_accuracies[corpus]['train']['all']['uniform'])
+            for corpus
+            in full_accuracies
+        }
+        print_simple_results_to_file(simple_test_accuracies, args.result_filename + ".train")
+
     #
     # if args.sigmorphon_evaluation_orig_datadir:
     #     # TODO: run evaluation using official sigmorphon script, first pasting with the original dataset
@@ -1351,7 +1290,7 @@ def create_log_name(args: argparse.Namespace) -> str:
         "corpus_name_separator", "threads", "show_results_every_batch",
         "datadir", "integration_results_file", "integration", "logdir",  # "ud_tgz_path", "ud_url",
         "corpus", "max_sentences", "result_dir", "jobid", "predictions_dir", "expid",
-        "args", "seed", "print_first_preds_on_dev",
+        "args", "seed", "print_first_preds_on_dev", "run_lemma_tag_implies_form_exp",
         # args of trm now always set to False
         "trm_add_final_layer_norm", "trm_scale_embedding", "trm_normalize_before",
         # only affects logs
@@ -1385,6 +1324,17 @@ def create_log_name(args: argparse.Namespace) -> str:
             "joint_vocab", # since it is obligatory
 
         ]
+        
+    if args.trm_gen_num_beams is None:
+        irrelevant_args += ["trm_gen_num_beams"]
+    if args.trm_gen_penalty_alpha is None:
+        irrelevant_args += ["trm_gen_penalty_alpha"]
+    if args.trm_gen_top_k is None:
+        irrelevant_args += ["trm_gen_top_k"]
+
+    
+
+
 
 
     for key in irrelevant_args:
